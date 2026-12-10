@@ -1,5 +1,6 @@
 /* Word Atlas offline cache: app shell network-first, everything else cache-first. */
-const VERSION = "toefl-atlas-v2";
+const VERSION = "toefl-atlas-v3";
+const CACHE_PREFIX = "toefl-atlas-";
 const SHELL = `${VERSION}-shell`;
 const MEDIA = `${VERSION}-media`;
 
@@ -8,7 +9,7 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => !k.startsWith(VERSION)).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith(CACHE_PREFIX) && !k.startsWith(VERSION)).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
