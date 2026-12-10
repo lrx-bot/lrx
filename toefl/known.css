@@ -1,14 +1,12 @@
-/* Manual-known feature: intentionally separate from the generated app CSS. */
+/* Manual-known feature: independent from the generated app CSS. */
 .known-launch-wrap {
   margin: 14px 0 18px;
   padding: 12px 0 16px;
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
 }
-.known-launch {
-  width: 100%;
+.known-launch, .known-detail-action {
   min-height: 44px;
-  padding: 10px 12px;
   border: 1px dashed var(--gilt, #b78a43);
   border-radius: var(--r, 8px);
   background: var(--ochre-soft, #f7e7c4);
@@ -16,22 +14,88 @@
   font: 600 14px/1.4 var(--sans);
   cursor: pointer;
 }
+.known-launch { width: 100%; padding: 10px 12px; }
 .known-launch:hover { border-style: solid; transform: translateY(-1px); }
 .known-launch-note { margin: 8px 2px 0; color: var(--ink-3); font: 12px/1.6 var(--sans); }
 .known-detail-action {
   display: block;
   width: calc(100% - 32px);
-  min-height: 44px;
   margin: 12px 16px;
   padding: 10px 14px;
-  border: 1px dashed var(--gilt, #b78a43);
-  border-radius: var(--r, 8px);
-  background: var(--ochre-soft, #f7e7c4);
+}
+
+/* Selection uses the existing .ms-e index cards and existing filters/pagination. */
+.known-selecting .ms-e { position: relative; cursor: pointer; transition: box-shadow .12s ease, background .12s ease; }
+.known-selecting .ms-e:hover { box-shadow: inset 0 0 0 1px var(--gilt); }
+.known-selecting .ms-e.is-known-selected {
+  background: var(--ochre-soft);
+  box-shadow: inset 0 0 0 2px var(--ochre);
+}
+.known-selecting .ms-e.is-known-selected::after {
+  content: "✓";
+  position: absolute;
+  right: 8px;
+  bottom: 7px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--ochre);
   color: var(--ink);
-  font: 600 14px/1.4 var(--sans);
+  font: 700 15px/1 var(--sans);
+}
+.known-selecting .ms-e.is-known-manual { cursor: default; opacity: .68; }
+.known-selecting .app { padding-bottom: 112px; }
+.known-selection-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  z-index: 5000;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  width: min(1120px, calc(100vw - 48px));
+  box-sizing: border-box;
+  padding: 12px 16px;
+  border: 1px solid var(--gilt);
+  border-radius: var(--r-lg, 12px);
+  background: var(--card, #fffaf3);
+  color: var(--ink);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, .32);
+}
+.known-selection-bar[hidden] { display: none !important; }
+.known-selection-copy { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+.known-selection-copy b { white-space: nowrap; font: 700 15px/1.4 var(--serif); }
+.known-selection-copy span { color: var(--terra-ink); white-space: nowrap; font-weight: 700; }
+.known-clear-selection {
+  min-height: 32px;
+  padding: 3px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm, 6px);
+  background: transparent;
+  color: var(--ink-3);
   cursor: pointer;
 }
-.known-detail-action:disabled { opacity: .6; cursor: default; }
+.known-selection-copy small { color: var(--ink-3); font: 12px/1.5 var(--sans); }
+.known-selection-actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; justify-content: flex-end; }
+.known-selection-actions button {
+  min-height: 40px;
+  padding: 8px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm, 6px);
+  background: var(--paper-2);
+  color: var(--ink-2);
+  font: 600 13px/1.3 var(--sans);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.known-selection-actions .btn-primary { background: var(--terra); color: #fff; border-color: var(--terra); }
+.known-selection-actions button:disabled { opacity: .45; cursor: default; }
+
+/* Paste and manage are secondary tools, not the word-selection interface. */
 .known-backdrop {
   position: fixed;
   inset: 0;
@@ -56,7 +120,6 @@
 }
 .known-dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
 .known-dialog h2 { margin: 2px 0 0; font: 700 26px/1.25 var(--serif); }
-.known-eyebrow { margin: 0; color: var(--ochre); font: 700 11px/1.2 var(--sans); letter-spacing: .16em; }
 .known-close {
   flex: 0 0 44px;
   width: 44px;
@@ -82,33 +145,21 @@
   cursor: pointer;
 }
 .known-tabs button.is-on { border-bottom-color: var(--terra); color: var(--ink); }
-.known-panel [hidden], .known-dialog [hidden] { display: none !important; }
-.known-filters { display: grid; grid-template-columns: 1fr 140px; gap: 10px; }
-.known-search, .known-level, .known-paste-input {
+.known-dialog [hidden] { display: none !important; }
+.known-paste-input {
   width: 100%;
-  min-height: 44px;
+  min-height: 210px;
   box-sizing: border-box;
+  padding: 14px;
+  resize: vertical;
   border: 1px solid var(--line-strong);
   border-radius: var(--r, 8px);
   background: var(--card-2, #fcf2e6);
   color: var(--ink);
   font: 14px/1.5 var(--sans);
 }
-.known-search, .known-level { padding: 10px 12px; }
-.known-paste-input { min-height: 210px; padding: 14px; resize: vertical; }
-.known-list-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
-.known-list-tools button {
-  min-height: 36px;
-  padding: 6px 10px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r-sm, 6px);
-  background: var(--paper-2);
-  color: var(--ink-2);
-  cursor: pointer;
-}
-.known-result-limit { flex: 1 1 180px; color: var(--ink-3); font-size: 12px; }
-.known-word-list, .known-manage-list {
-  max-height: 42vh;
+.known-manage-list {
+  max-height: 48vh;
   overflow: auto;
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
@@ -125,7 +176,6 @@
 }
 .known-word-row:last-child { border-bottom: 0; }
 .known-word-row input { width: 20px; height: 20px; margin: 0; accent-color: var(--terra); }
-.known-word-row:has(input:disabled) { cursor: default; opacity: .58; }
 .known-word-main { min-width: 0; }
 .known-word-main b { display: block; overflow: hidden; text-overflow: ellipsis; font: 600 16px/1.4 var(--serif); }
 .known-word-main small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); font-size: 12px; }
@@ -154,22 +204,38 @@
   pointer-events: none;
   transition: opacity .18s ease, transform .18s ease;
 }
+.known-selecting .known-toast { bottom: 130px; }
 .known-toast.is-on { opacity: 1; transform: translateY(0); }
 .known-launch:focus-visible, .known-detail-action:focus-visible, .known-dialog button:focus-visible,
-.known-dialog input:focus-visible, .known-dialog select:focus-visible, .known-dialog textarea:focus-visible {
+.known-dialog input:focus-visible, .known-dialog textarea:focus-visible, .known-selection-actions button:focus-visible {
   outline: 3px solid var(--ochre);
   outline-offset: 2px;
 }
+@media (max-width: 900px) {
+  .known-selection-bar { align-items: flex-start; flex-direction: column; gap: 10px; }
+  .known-selection-copy { width: 100%; flex-wrap: wrap; gap: 6px 10px; }
+  .known-selection-copy small { flex-basis: 100%; }
+  .known-selection-actions { width: 100%; justify-content: flex-start; }
+}
 @media (max-width: 600px) {
+  .known-selecting .app { padding-bottom: 206px; }
+  .known-selection-bar {
+    bottom: calc(74px + env(safe-area-inset-bottom));
+    width: calc(100vw - 20px);
+    padding: 10px;
+    max-height: 190px;
+    overflow: auto;
+  }
+  .known-selection-copy small { display: none; }
+  .known-selection-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .known-selection-actions button { min-height: 44px; padding: 7px 5px; font-size: 12px; white-space: normal; }
+  .known-selection-actions .btn-primary { grid-column: span 2; }
   .known-backdrop { padding: 12px; align-items: end; }
   .known-dialog { width: 100%; max-height: 92vh; padding: 18px; border-radius: 16px 16px 8px 8px; }
   .known-dialog h2 { font-size: 22px; }
-  .known-tabs { overflow-x: auto; }
-  .known-tabs button { flex: 1 0 auto; padding-inline: 10px; }
-  .known-filters { grid-template-columns: 1fr; }
-  .known-word-list, .known-manage-list { max-height: 46vh; }
+  .known-selecting .known-toast { bottom: 250px; }
   .known-toast { right: 16px; bottom: calc(82px + env(safe-area-inset-bottom)); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .known-launch, .known-toast { transition: none; transform: none; }
+  .known-launch, .known-toast, .known-selecting .ms-e { transition: none; transform: none; }
 }

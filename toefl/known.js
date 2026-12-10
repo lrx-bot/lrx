@@ -1,14 +1,14 @@
 /* Manual-known words for the deployed Word Atlas TOEFL build.
- * Integration hooks are documented in tools/apply-known-patch.py.
+ * Selection happens in the real atlas index, not in a capped secondary list.
  */
 const api = () => window.__LRX_TOEFL_KNOWN__;
-const FAR_FUTURE = 4102444800000; // 2100-01-01; knownManual also excludes reviews directly.
-const browseSelected = new Set();
+const FAR_FUTURE = 4102444800000; // knownManual also excludes reviews explicitly.
+const selectedIds = new Set();
 const manageSelected = new Set();
+let selectionMode = false;
+let selectionBar = null;
 let dialog = null;
-let dialogMode = "browse";
-let browseQuery = "";
-let browseLevel = "";
+let dialogMode = "paste";
 let previousFocus = null;
 let previousOverflow = "";
 let toastTimer = 0;
@@ -18,15 +18,15 @@ let wordLookup = null;
 function progress() {
   return api()?.store.get().progress;
 }
-
 function card(id) {
   return progress()?.cards?.[id];
 }
-
 function isManual(id) {
   return card(id)?.knownManual === true;
 }
-
+function snapshot(value) {
+  return value ? JSON.parse(JSON.stringify(value)) : null;
+}
 function toast(message) {
   let el = document.querySelector(".known-toast");
   if (!el) {
@@ -67,36 +67,39 @@ function pruneSession(session, ids) {
 function markKnown(input) {
   const store = api()?.store;
   if (!store) return false;
-  const ids = [...new Set(input)].filter((id) => api().atlas?.byId.has(id) && !card(id));
+  const ids = [...new Set(input)].filter((id) => api().atlas?.byId.has(id) && !isManual(id));
   if (!ids.length) {
-    toast("没有可点亮的未学词。");
+    toast("没有需要转为手动点亮的词。");
     return false;
   }
-  if (ids.length > 50 && !window.confirm(`将直接点亮 ${ids.length} 个词，并跳过它们的新课与自动复习。继续吗？`)) return false;
+  if (ids.length > 50 && !window.confirm(`将点亮 ${ids.length} 个词，并跳过它们的新课与自动复习。继续吗？`)) return false;
   store.progress((p) => {
     const cards = { ...p.cards };
     const knownUndo = { ...(p.knownUndo ?? {}) };
     for (const id of ids) {
+      const previous = snapshot(cards[id]);
       const now = Math.max(Date.now(), (knownUndo[id] ?? 0) + 1);
       cards[id] = {
         due: FAR_FUTURE,
         s: 21,
-        d: 5,
-        el: 0,
-        sd: 0,
-        ls: 0,
-        reps: 0,
-        lapses: 0,
+        d: previous?.d ?? 5,
+        el: previous?.el ?? 0,
+        sd: previous?.sd ?? 0,
+        ls: previous?.ls ?? 0,
+        // Preserve review counts so an older real card cannot outrank this newer mark.
+        reps: previous?.reps ?? 0,
+        lapses: previous?.lapses ?? 0,
         st: 2,
         last: now,
-        seen: now,
+        seen: previous?.seen ?? now,
         knownManual: true,
         knownAt: now,
+        knownPrevious: previous,
       };
     }
     return { ...p, cards, knownUndo, session: pruneSession(p.session, new Set(ids)) };
   });
-  toast(`已点亮 ${ids.length} 个词；不会进入新课或自动复习。`);
+  toast(`已点亮 ${ids.length} 个词；原学习记录已保留，可在管理页撤销。`);
   refresh();
   return true;
 }
@@ -110,14 +113,122 @@ function unmarkKnown(input) {
     const cards = { ...p.cards };
     const knownUndo = { ...(p.knownUndo ?? {}) };
     for (const id of ids) {
+      const previous = cards[id].knownPrevious;
       const at = Math.max(Date.now(), cards[id].knownAt ?? 0);
-      delete cards[id];
+      if (previous && typeof previous === "object" && !previous.knownManual) cards[id] = previous;
+      else delete cards[id];
       knownUndo[id] = at;
     }
     return { ...p, cards, knownUndo };
   });
-  toast(`已撤销 ${ids.length} 个手动点亮；它们会重新成为未学词。`);
+  toast(`已撤销 ${ids.length} 个手动点亮；有学习记录的词已恢复原进度。`);
   refresh();
+}
+
+function lookup() {
+  if (wordLookup) return wordLookup;
+  wordLookup = new Map();
+  for (const word of api()?.atlas?.words ?? []) {
+    wordLookup.set(word.id.toLowerCase(), word.id);
+    wordLookup.set(word.word.toLowerCase(), word.id);
+  }
+  return wordLookup;
+}
+function idForIndexCard(element) {
+  const word = element.querySelector(".w")?.textContent?.trim().toLowerCase();
+  return word ? lookup().get(word) ?? null : null;
+}
+function currentPageIds() {
+  return [...document.querySelectorAll(".ms-cols .ms-e")].map(idForIndexCard).filter(Boolean);
+}
+function currentFilteredIds() {
+  const hash = location.hash;
+  const params = new URLSearchParams(hash.includes("?") ? hash.slice(hash.indexOf("?") + 1) : "");
+  const query = (params.get("q") ?? "").trim().toLowerCase();
+  const level = params.get("level");
+  const topic = params.get("topic");
+  const topicIndex = topic ? api().atlas.topics.findIndex(([id]) => id === topic) : -1;
+  return api().atlas.words.filter((word) => {
+    if (level && api().atlas.cefr[word.cefr] !== level) return false;
+    if (topicIndex >= 0 && word.topic !== topicIndex) return false;
+    return !query || word.id.toLowerCase().includes(query) || word.word.toLowerCase().includes(query) || word.zh.toLowerCase().includes(query);
+  }).map((word) => word.id);
+}
+function setText(element, value) {
+  if (element && element.textContent !== value) element.textContent = value;
+}
+
+function syncSelectionUI() {
+  const active = selectionMode && location.hash.startsWith("#/atlas");
+  for (const id of [...selectedIds]) if (isManual(id)) selectedIds.delete(id);
+  document.body.classList.toggle("known-selecting", active);
+  for (const element of document.querySelectorAll(".ms-cols .ms-e")) {
+    const id = idForIndexCard(element);
+    const selected = !!id && selectedIds.has(id);
+    element.classList.toggle("is-known-selected", selected);
+    element.classList.toggle("is-known-manual", !!id && isManual(id));
+    if (selectionMode) {
+      element.setAttribute("aria-pressed", String(selected));
+      element.setAttribute("aria-label", `${element.querySelector(".w")?.textContent ?? id}${isManual(id) ? "，已手动点亮" : selected ? "，已选择" : "，选择为已认识"}`);
+    } else {
+      element.removeAttribute("aria-pressed");
+      element.removeAttribute("aria-label");
+    }
+  }
+  const launch = document.querySelector(".known-launch");
+  setText(launch, selectionMode ? "退出点亮模式" : "✦ 点亮已认识的词");
+  const note = document.querySelector(".known-launch-note");
+  if (note) {
+    const manualCount = Object.values(progress()?.cards ?? {}).filter((c) => c.knownManual).length;
+    setText(note, selectionMode
+      ? `点词卡即可选择；翻页和字母切换不会清空。已选 ${selectedIds.size} 词。`
+      : manualCount ? `已手动点亮 ${manualCount} 词 · 可批量管理或撤销` : "认识就不用重学，支持索引选择与批量粘贴");
+  }
+  if (selectionBar) {
+    selectionBar.hidden = !active;
+    setText(selectionBar.querySelector("[data-selected-count]"), `已选 ${selectedIds.size} 词`);
+    const submit = selectionBar.querySelector("[data-submit-known]");
+    submit.disabled = !selectedIds.size;
+    setText(submit, `点亮选中（${selectedIds.size}）`);
+  }
+}
+
+function setSelectionMode(on) {
+  selectionMode = on;
+  if (on && !location.hash.startsWith("#/atlas")) location.hash = "#/atlas";
+  syncSelectionUI();
+  if (on) toast("现在点词卡就能选中；学习中的词也可以选。");
+}
+function selectIds(ids) {
+  for (const id of ids) if (!isManual(id)) selectedIds.add(id);
+  syncSelectionUI();
+}
+function ensureSelectionBar() {
+  if (selectionBar) return;
+  selectionBar = document.createElement("section");
+  selectionBar.className = "known-selection-bar";
+  selectionBar.setAttribute("aria-label", "手动点亮选择工具");
+  selectionBar.innerHTML = `
+    <div class="known-selection-copy"><b>选择已认识的词</b><span data-selected-count></span><button type="button" class="known-clear-selection" data-clear-selection>清空</button><small>翻页、筛选和 A–Z 都不会清空选择</small></div>
+    <div class="known-selection-actions">
+      <button type="button" data-select-page>本页全选</button>
+      <button type="button" data-select-filtered>筛选全选</button>
+      <button type="button" data-open-paste>粘贴 / 管理</button>
+      <button type="button" class="btn btn-primary" data-submit-known></button>
+      <button type="button" data-exit-selection>退出</button>
+    </div>`;
+  document.body.appendChild(selectionBar);
+  selectionBar.querySelector("[data-select-page]").addEventListener("click", () => selectIds(currentPageIds()));
+  selectionBar.querySelector("[data-select-filtered]").addEventListener("click", () => selectIds(currentFilteredIds()));
+  selectionBar.querySelector("[data-clear-selection]").addEventListener("click", () => { selectedIds.clear(); syncSelectionUI(); });
+  selectionBar.querySelector("[data-open-paste]").addEventListener("click", () => openDialog("paste"));
+  selectionBar.querySelector("[data-submit-known]").addEventListener("click", () => {
+    if (markKnown([...selectedIds])) {
+      selectedIds.clear();
+      setSelectionMode(false);
+    }
+  });
+  selectionBar.querySelector("[data-exit-selection]").addEventListener("click", () => setSelectionMode(false));
 }
 
 function currentWordId() {
@@ -129,7 +240,6 @@ function currentWordId() {
   if (!match) return null;
   try { return decodeURIComponent(match[1]); } catch { return match[1]; }
 }
-
 function ensureControls() {
   const aside = document.querySelector(".ms-atlas .ms-margin-filters");
   if (aside && !aside.querySelector(".known-launch-wrap")) {
@@ -139,19 +249,11 @@ function ensureControls() {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "known-launch";
-    button.innerHTML = "<span aria-hidden=\"true\">✦</span> 点亮已认识的词";
-    button.addEventListener("click", openDialog);
+    button.addEventListener("click", () => setSelectionMode(!selectionMode));
     const note = document.createElement("p");
     note.className = "known-launch-note";
     wrap.append(button, note);
     aside.querySelector(".ms-search")?.after(wrap);
-  }
-  const launch = aside?.querySelector(".known-launch-wrap");
-  if (launch) {
-    const count = Object.values(progress()?.cards ?? {}).filter((c) => c.knownManual).length;
-    const note = launch.querySelector(".known-launch-note");
-    const text = count ? `已手动点亮 ${count} 词 · 可批量管理或撤销` : "认识就不用重学，支持搜索与批量粘贴";
-    if (note.textContent !== text) note.textContent = text;
   }
 
   const sheet = document.querySelector(".sheet");
@@ -169,108 +271,29 @@ function ensureControls() {
       const id = button.dataset.wordId;
       if (!id) return;
       if (isManual(id)) unmarkKnown([id]);
-      else if (!card(id)) markKnown([id]);
+      else markKnown([id]);
     });
     sheet.insertBefore(button, sheet.querySelector(".sheet-nav"));
   }
   button.dataset.wordId = id;
-  const existing = card(id);
-  button.disabled = !!existing && !existing.knownManual;
-  const label = existing
-    ? existing.knownManual ? "✦ 已手动点亮 · 点击撤销" : "这个词已有真实学习记录"
-    : "✦ 我认识这个词，直接点亮";
-  if (button.textContent !== label) button.textContent = label;
+  setText(button, isManual(id) ? "✦ 已手动点亮 · 点击撤销" : card(id) ? "✦ 我认识，转为手动点亮" : "✦ 我认识这个词，直接点亮");
 }
 
-function refresh() {
-  if (refreshQueued) return;
-  refreshQueued = true;
-  requestAnimationFrame(() => {
-    refreshQueued = false;
-    ensureControls();
-    renderBrowse();
-    renderManage();
-    renderPaste();
-  });
-}
-
-function lookup() {
-  if (wordLookup) return wordLookup;
-  wordLookup = new Map();
-  for (const word of api()?.atlas?.words ?? []) {
-    wordLookup.set(word.id.toLowerCase(), word.id);
-    wordLookup.set(word.word.toLowerCase(), word.id);
+document.addEventListener("click", (event) => {
+  if (!selectionMode) return;
+  const element = event.target.closest(".ms-cols .ms-e");
+  if (!element) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  const id = idForIndexCard(element);
+  if (!id) return;
+  if (isManual(id)) {
+    toast("这个词已经手动点亮，可在「粘贴 / 管理」中撤销。");
+    return;
   }
-  return wordLookup;
-}
-
-function filteredWords() {
-  const query = browseQuery.trim().toLowerCase();
-  return (api()?.atlas?.words ?? []).filter((word) => {
-    if (browseLevel && api().atlas.cefr[word.cefr] !== browseLevel) return false;
-    return !query || word.id.toLowerCase().includes(query) || word.word.toLowerCase().includes(query) || word.zh.toLowerCase().includes(query);
-  });
-}
-
-function renderBrowse() {
-  if (!dialog) return;
-  const list = dialog.querySelector(".known-word-list");
-  const words = filteredWords();
-  const visible = words.slice(0, 200);
-  list.replaceChildren();
-  for (const word of visible) {
-    const existing = card(word.id);
-    const row = document.createElement("label");
-    row.className = "known-word-row";
-    const checkbox = document.createElement("input");
-    checkbox.type = "checkbox";
-    checkbox.checked = browseSelected.has(word.id);
-    checkbox.disabled = !!existing;
-    checkbox.setAttribute("aria-label", `点亮 ${word.word}`);
-    checkbox.addEventListener("change", () => {
-      checkbox.checked ? browseSelected.add(word.id) : browseSelected.delete(word.id);
-      updateDialogCounts();
-    });
-    const main = document.createElement("span");
-    main.className = "known-word-main";
-    const name = document.createElement("b");
-    name.lang = "en";
-    name.textContent = word.word;
-    const zh = document.createElement("small");
-    zh.textContent = word.zh;
-    main.append(name, zh);
-    const status = document.createElement("span");
-    status.className = "known-word-status";
-    status.textContent = existing
-      ? existing.knownManual ? "已点亮" : "已有学习记录"
-      : api().atlas.cefr[word.cefr];
-    row.append(checkbox, main, status);
-    list.appendChild(row);
-  }
-  if (!visible.length) {
-    const empty = document.createElement("p");
-    empty.className = "known-empty";
-    empty.textContent = "没有匹配的词。";
-    list.appendChild(empty);
-  }
-  const limit = dialog.querySelector(".known-result-limit");
-  limit.textContent = words.length > 200 ? `匹配 ${words.length} 词，列表仅显示前 200；可继续搜索缩小范围。` : `匹配 ${words.length} 词`;
-  updateDialogCounts();
-}
-
-function updateDialogCounts() {
-  if (!dialog) return;
-  const eligible = filteredWords().filter((word) => !card(word.id)).length;
-  const selectAll = dialog.querySelector("[data-select-filtered]");
-  selectAll.textContent = `选中当前筛选的未学词（${eligible}）`;
-  selectAll.disabled = !eligible;
-  const mark = dialog.querySelector("[data-mark-selected]");
-  mark.textContent = `点亮选中（${browseSelected.size}）`;
-  mark.disabled = !browseSelected.size;
-  const undo = dialog.querySelector("[data-unmark-selected]");
-  undo.textContent = `撤销选中（${manageSelected.size}）`;
-  undo.disabled = !manageSelected.size;
-}
+  selectedIds.has(id) ? selectedIds.delete(id) : selectedIds.add(id);
+  syncSelectionUI();
+}, true);
 
 function parsePaste(raw) {
   const lookupMap = lookup();
@@ -293,7 +316,6 @@ function parsePaste(raw) {
   }
   return { valid, unknown };
 }
-
 function renderPaste() {
   if (!dialog) return;
   const area = dialog.querySelector(".known-paste-input");
@@ -301,20 +323,25 @@ function renderPaste() {
   const button = dialog.querySelector("[data-mark-paste]");
   const raw = area.value;
   if (!raw.trim()) {
-    summary.textContent = "每行一个，也支持逗号、空格分隔；不认识的词会单独列出。";
+    setText(summary, "每行一个，也支持逗号、空格分隔；学习中的词也可以转为已认识。");
     button.disabled = true;
-    button.textContent = "点亮有效词";
+    setText(button, "点亮有效词");
     return;
   }
   const { valid, unknown } = parsePaste(raw);
-  const eligible = valid.filter((id) => !card(id));
+  const eligible = valid.filter((id) => !isManual(id));
   const already = valid.length - eligible.length;
-  summary.textContent = `识别 ${valid.length} 词，可点亮 ${eligible.length} 词，已有记录 ${already} 词。`
-    + (unknown.length ? ` 未识别：${unknown.slice(0, 10).join("、")}${unknown.length > 10 ? "…" : ""}` : "");
+  setText(summary, `识别 ${valid.length} 词，可点亮 ${eligible.length} 词，已手动点亮 ${already} 词。`
+    + (unknown.length ? ` 未识别：${unknown.slice(0, 10).join("、")}${unknown.length > 10 ? "…" : ""}` : ""));
   button.disabled = !eligible.length;
-  button.textContent = `点亮有效词（${eligible.length}）`;
+  setText(button, `点亮有效词（${eligible.length}）`);
 }
-
+function updateDialogCounts() {
+  if (!dialog) return;
+  const undo = dialog.querySelector("[data-unmark-selected]");
+  undo.disabled = !manageSelected.size;
+  setText(undo, `撤销选中（${manageSelected.size}）`);
+}
 function renderManage() {
   if (!dialog) return;
   const list = dialog.querySelector(".known-manage-list");
@@ -342,7 +369,7 @@ function renderManage() {
     name.lang = "en";
     name.textContent = word.word;
     const zh = document.createElement("small");
-    zh.textContent = word.zh;
+    zh.textContent = value.knownPrevious ? `${word.zh} · 撤销后恢复原学习记录` : word.zh;
     main.append(name, zh);
     const time = document.createElement("span");
     time.className = "known-word-status";
@@ -358,7 +385,6 @@ function renderManage() {
   }
   updateDialogCounts();
 }
-
 function setDialogMode(mode) {
   dialogMode = mode;
   if (!dialog) return;
@@ -368,11 +394,9 @@ function setDialogMode(mode) {
     tab.setAttribute("aria-selected", String(active));
   }
   for (const panel of dialog.querySelectorAll("[data-panel]")) panel.hidden = panel.dataset.panel !== mode;
-  if (mode === "browse") dialog.querySelector(".known-search")?.focus();
   if (mode === "paste") dialog.querySelector(".known-paste-input")?.focus();
 }
-
-function openDialog() {
+function openDialog(mode = "paste") {
   if (dialog) return;
   if (!api()?.atlas || !api()?.store) {
     toast("词库仍在加载，请稍后再试。");
@@ -386,31 +410,21 @@ function openDialog() {
   backdrop.innerHTML = `
     <section class="known-dialog" role="dialog" aria-modal="true" aria-labelledby="known-title">
       <header class="known-dialog-head">
-        <div><p class="known-eyebrow">KNOWN WORDS</p><h2 id="known-title">点亮已认识的词</h2></div>
+        <div><h2 id="known-title">批量粘贴与撤销</h2></div>
         <button type="button" class="known-close" data-close aria-label="关闭">×</button>
       </header>
-      <p class="known-rule">计入星图与剧情；不计学习时长、正确率或连续天数；不进入新课和自动复习。</p>
-      <div class="known-tabs" role="tablist" aria-label="点亮方式">
-        <button type="button" role="tab" data-mode="browse">搜索选择</button>
+      <p class="known-rule">逐词选择请直接使用原图鉴索引；这里用于粘贴整份词表或管理已点亮内容。</p>
+      <div class="known-tabs" role="tablist" aria-label="批量工具">
         <button type="button" role="tab" data-mode="paste">批量粘贴</button>
         <button type="button" role="tab" data-mode="manage">管理与撤销</button>
       </div>
-      <div class="known-panel" data-panel="browse">
-        <div class="known-filters">
-          <input class="known-search" type="search" placeholder="输入英文或中文释义…" aria-label="搜索要点亮的词">
-          <select class="known-level" aria-label="按难度筛选"><option value="">全部难度</option><option>A1</option><option>A2</option><option>B1</option><option>B2</option><option>C1</option><option>C2</option></select>
-        </div>
-        <div class="known-list-tools"><span class="known-result-limit"></span><button type="button" data-select-filtered></button><button type="button" data-clear-selection>清空选择</button></div>
-        <div class="known-word-list"></div>
-        <footer class="known-panel-foot"><button type="button" class="btn btn-primary" data-mark-selected></button></footer>
-      </div>
-      <div class="known-panel" data-panel="paste" hidden>
+      <div class="known-panel" data-panel="paste">
         <textarea class="known-paste-input" aria-label="粘贴已认识的词" placeholder="例如：\nlibrary\nThursday\nphotosynthesis"></textarea>
         <p class="known-paste-summary" aria-live="polite"></p>
         <footer class="known-panel-foot"><button type="button" class="btn btn-primary" data-mark-paste></button></footer>
       </div>
       <div class="known-panel" data-panel="manage" hidden>
-        <p class="known-manage-help">这里只列手动点亮的词。撤销会恢复为未学，不会删除真实学习记录。</p>
+        <p class="known-manage-help">撤销后，原有学习记录会恢复；从未学过的词才恢复为未学。</p>
         <div class="known-manage-list"></div>
         <footer class="known-panel-foot"><button type="button" class="known-danger" data-unmark-selected></button></footer>
       </div>
@@ -420,27 +434,10 @@ function openDialog() {
   backdrop.addEventListener("click", (event) => { if (event.target === backdrop) closeDialog(); });
   backdrop.querySelector("[data-close]").addEventListener("click", closeDialog);
   for (const tab of backdrop.querySelectorAll("[data-mode]")) tab.addEventListener("click", () => setDialogMode(tab.dataset.mode));
-  const search = backdrop.querySelector(".known-search");
-  search.addEventListener("input", () => { browseQuery = search.value; renderBrowse(); });
-  const level = backdrop.querySelector(".known-level");
-  level.addEventListener("change", () => { browseLevel = level.value; renderBrowse(); });
   backdrop.querySelector(".known-paste-input").addEventListener("input", renderPaste);
-  backdrop.querySelector("[data-select-filtered]").addEventListener("click", () => {
-    for (const word of filteredWords()) if (!card(word.id)) browseSelected.add(word.id);
-    renderBrowse();
-  });
-  backdrop.querySelector("[data-clear-selection]").addEventListener("click", () => { browseSelected.clear(); renderBrowse(); });
-  backdrop.querySelector("[data-mark-selected]").addEventListener("click", () => {
-    const ids = [...browseSelected];
-    if (markKnown(ids)) {
-      browseSelected.clear();
-      closeDialog();
-    }
-  });
   backdrop.querySelector("[data-mark-paste]").addEventListener("click", () => {
     const { valid } = parsePaste(backdrop.querySelector(".known-paste-input").value);
-    const ids = valid.filter((id) => !card(id));
-    if (markKnown(ids)) closeDialog();
+    if (markKnown(valid.filter((id) => !isManual(id)))) closeDialog();
   });
   backdrop.querySelector("[data-unmark-selected]").addEventListener("click", () => {
     const ids = [...manageSelected];
@@ -448,12 +445,10 @@ function openDialog() {
     unmarkKnown(ids);
     renderManage();
   });
-  renderBrowse();
   renderManage();
   renderPaste();
-  setDialogMode(dialogMode);
+  setDialogMode(mode);
 }
-
 function closeDialog() {
   if (!dialog) return;
   dialog.remove();
@@ -478,19 +473,28 @@ document.addEventListener("keydown", (event) => {
   if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
   else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
 });
-
+function refresh() {
+  if (refreshQueued) return;
+  refreshQueued = true;
+  requestAnimationFrame(() => {
+    refreshQueued = false;
+    ensureControls();
+    renderManage();
+    renderPaste();
+    syncSelectionUI();
+  });
+}
 function boot() {
   if (!api()?.store) return;
+  ensureSelectionBar();
   api().store.subscribe(refresh);
   const root = document.getElementById("root");
   new MutationObserver(refresh).observe(root, { childList: true, subtree: true });
   window.addEventListener("hashchange", refresh);
   refresh();
 }
-
 const bootTimer = window.setInterval(() => {
-  // The store exists before the dictionary request finishes. Install listeners now;
-  // ensureControls/openDialog will use the atlas whenever it becomes available.
+  // The store exists before the dictionary request finishes; listeners stay ready.
   if (api()?.store) {
     window.clearInterval(bootTimer);
     boot();

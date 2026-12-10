@@ -1,5 +1,5 @@
 /* Word Atlas offline cache: app shell network-first, everything else cache-first. */
-const VERSION = "toefl-atlas-v4";
+const VERSION = "toefl-atlas-v5";
 const CACHE_PREFIX = "toefl-atlas-";
 const SHELL = `${VERSION}-shell`;
 const MEDIA = `${VERSION}-media`;
